@@ -93,22 +93,58 @@ public sealed class SqliteBackupService : ISqliteBackupService
             Directory.CreateDirectory(directory);
         }
 
-        using (var source = new SqliteConnection(_options.ToConnectionString()))
-        using (var destination = new SqliteConnection(new SqliteConnectionStringBuilder
+        // Write to a uniquely named temp file that ListBackupsAsync ignores (.tmp), then publish it with a
+        // move that refuses to overwrite. A failed or cancelled backup never leaves a partial file at fullPath.
+        var tempPath = Path.Combine(directory ?? string.Empty, $"{Path.GetFileName(fullPath)}.{Guid.NewGuid():N}.tmp");
+        try
         {
-            DataSource = fullPath,
-            Mode = SqliteOpenMode.ReadWriteCreate,
-            Pooling = false,
-        }.ToString()))
-        {
-            source.Open();
-            destination.Open();
+            using (var source = new SqliteConnection(_options.ToConnectionString()))
+            using (var destination = new SqliteConnection(new SqliteConnectionStringBuilder
+            {
+                DataSource = tempPath,
+                Mode = SqliteOpenMode.ReadWriteCreate,
+                Pooling = false,
+            }.ToString()))
+            {
+                source.Open();
+                destination.Open();
+
+                cancellationToken.ThrowIfCancellationRequested();
+                source.BackupDatabase(destination);
+            }
 
             cancellationToken.ThrowIfCancellationRequested();
-            source.BackupDatabase(destination);
+            File.Move(tempPath, fullPath, overwrite: false);
+        }
+        finally
+        {
+            DeleteTempFiles(tempPath);
         }
 
         return new SqliteBackupInfo(fullPath, DateTimeOffset.UtcNow, new FileInfo(fullPath).Length);
+    }
+
+    /// <summary>
+    /// Deletes a temp backup file and its SQLite sidecars. Missing files are ignored; I/O errors are swallowed
+    /// so cleanup never hides the exception that triggered it.
+    /// </summary>
+    private static void DeleteTempFiles(string tempPath)
+    {
+        foreach (var path in new[] { tempPath, tempPath + "-wal", tempPath + "-shm", tempPath + "-journal" })
+        {
+            try
+            {
+                File.Delete(path);
+            }
+            catch (IOException)
+            {
+                // Still in use or already gone: nothing more this method can do.
+            }
+            catch (UnauthorizedAccessException)
+            {
+                // No permission to delete this file: nothing more this method can do.
+            }
+        }
     }
 
     /// <inheritdoc />

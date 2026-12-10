@@ -52,6 +52,31 @@ public sealed class SqliteBackupServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task BackupAsync_ExistingDestination_LeavesDestinationUntouchedAndNoTempFiles()
+    {
+        var destination = Path.Combine(_backupDirectory, "existing.db");
+        await File.WriteAllBytesAsync(destination, [1, 2, 3]);
+
+        await Assert.ThrowsAsync<IOException>(() => _service.BackupAsync(destination));
+
+        Assert.Equal([1, 2, 3], await File.ReadAllBytesAsync(destination));
+        Assert.Empty(Directory.GetFiles(_backupDirectory, "*.tmp"));
+    }
+
+    [Fact]
+    public async Task BackupAsync_CancelledToken_LeavesNoFilesBehind()
+    {
+        var destination = Path.Combine(_backupDirectory, "cancelled.db");
+        using var cts = new CancellationTokenSource();
+        cts.Cancel();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => _service.BackupAsync(destination, cts.Token));
+
+        Assert.False(File.Exists(destination));
+        Assert.Empty(Directory.GetFiles(_backupDirectory));
+    }
+
+    [Fact]
     public async Task RestoreAsync_AfterExtraInserts_RestoresRowCount()
     {
         var backup = Path.Combine(_backupDirectory, "before.db");
