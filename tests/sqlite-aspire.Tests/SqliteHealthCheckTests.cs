@@ -57,6 +57,42 @@ public sealed class SqliteHealthCheckTests : IDisposable
     }
 
     [Fact]
+    public async Task CheckHealthAsync_UnreadableFile_ReturnsUnhealthyWithPath()
+    {
+        // File permissions are Unix-only; on Windows this scenario is not produced by chmod.
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        var options = CreateOptions(_database.Path, walMode: true);
+        using (var connection = new SqliteConnection(options.ToConnectionString()))
+        {
+            SqlitePragmaInitializer.Apply(connection, options);
+        }
+
+        File.SetUnixFileMode(_database.Path, UnixFileMode.None);
+        try
+        {
+            // Root bypasses file modes, so the file stays readable and the scenario cannot be produced.
+            if (CanRead(_database.Path))
+            {
+                return;
+            }
+
+            var check = new SqliteHealthCheck(options);
+            var result = await check.CheckHealthAsync(CreateContext(check));
+
+            Assert.Equal(HealthStatus.Unhealthy, result.Status);
+            Assert.Equal(_database.Path, result.Data["path"]);
+        }
+        finally
+        {
+            File.SetUnixFileMode(_database.Path, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+        }
+    }
+
+    [Fact]
     public async Task CheckHealthAsync_NonExistentDirectory_ReturnsUnhealthy()
     {
         var missingDirectory = Path.Combine(Path.GetTempPath(), $"sqlite-aspire-missing-{Guid.NewGuid():N}");
@@ -109,6 +145,19 @@ public sealed class SqliteHealthCheckTests : IDisposable
     {
         Registration = new HealthCheckRegistration("t", check, null, null),
     };
+
+    private static bool CanRead(string path)
+    {
+        try
+        {
+            File.OpenRead(path).Dispose();
+            return true;
+        }
+        catch (UnauthorizedAccessException)
+        {
+            return false;
+        }
+    }
 
     /// <summary>
     /// A database file under the temp directory with a unique name. Deletes the file and its -wal/-shm companions on dispose.

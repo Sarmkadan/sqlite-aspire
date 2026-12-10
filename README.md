@@ -186,7 +186,7 @@ When `HealthCheck` is `true` (the default), `AddSqliteClient` registers `SqliteH
 |--------|------|
 | `Healthy` | The database opens, the journal mode matches `WalMode` (`wal` when true, `delete` when false), and `quick_check` returns exactly one row, `ok`. Description: `Database is open and passed quick_check`. |
 | `Degraded` | The database opens, but the journal mode differs from the expected one, or `quick_check` returns anything other than `ok` (including no rows). The description lists every issue, separated by `; `. A failed integrity check is reported as `Degraded`, not `Unhealthy`. The journal mode is not checked for `:memory:`. |
-| `Unhealthy` | `SqliteException` or `IOException` is thrown while opening the file or running the checks. Description: `Cannot open database`, with the exception attached. |
+| `Unhealthy` | Any exception is thrown while opening the file or running the checks, except cancellation of the request's token. Examples: a missing directory, a corrupt file (`SqliteException`), or a file without read permission (`UnauthorizedAccessException`). Description: `Cannot open database`, with the exception attached and `path` in the data. |
 
 Until WAL is applied to a new file (see [Status](#status)), a fresh database reports `Degraded` because its journal mode is not `wal`.
 

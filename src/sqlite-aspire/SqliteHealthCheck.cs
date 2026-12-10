@@ -1,3 +1,4 @@
+using System.Globalization;
 using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
 
@@ -64,7 +65,7 @@ public sealed class SqliteHealthCheck : IHealthCheck
                 issues.Add(quickCheck.Count == 0 ? "PRAGMA quick_check returned no rows" : string.Join("; ", quickCheck));
             }
         }
-        catch (Exception ex) when (ex is SqliteException or IOException)
+        catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
         {
             return HealthCheckResult.Unhealthy("Cannot open database", ex, data);
         }
@@ -90,7 +91,7 @@ public sealed class SqliteHealthCheck : IHealthCheck
         var values = new List<string>();
         while (await reader.ReadAsync(cancellationToken))
         {
-            values.Add(reader.GetString(0));
+            values.Add(Convert.ToString(reader.GetValue(0), CultureInfo.InvariantCulture) ?? string.Empty);
         }
 
         return values;
