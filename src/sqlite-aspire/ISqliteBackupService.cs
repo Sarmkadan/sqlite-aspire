@@ -208,7 +208,15 @@ public sealed class SqliteBackupService : ISqliteBackupService
             return 0;
         }
 
-        var backups = await ListBackupsAsync(cancellationToken);
+        // The backup directory may also hold the live database (and its sidecars); those are never backups.
+        var livePath = Path.GetFullPath(_options.DatabasePath);
+        var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        var protectedPaths = new[] { livePath, livePath + "-wal", livePath + "-shm", livePath + "-journal" };
+
+        var backups = (await ListBackupsAsync(cancellationToken))
+            .Where(b => !protectedPaths.Any(p => string.Equals(b.Path, p, comparison)))
+            .ToList();
+
         var deleted = 0;
         foreach (var backup in backups.Skip(_options.BackupRetentionCount))
         {
@@ -219,9 +227,13 @@ public sealed class SqliteBackupService : ISqliteBackupService
                 File.Delete(backup.Path);
                 deleted++;
             }
-            catch (FileNotFoundException)
+            catch (IOException)
             {
-                // Removed by someone else between listing and deletion.
+                // Removed by someone else, or locked by another process: skip this file and keep pruning.
+            }
+            catch (UnauthorizedAccessException)
+            {
+                // No permission to delete this file: skip it and keep pruning.
             }
         }
 

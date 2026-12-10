@@ -102,6 +102,36 @@ public sealed class SqliteBackupServicePruneTests : IDisposable
         Assert.Equal(5, Directory.GetFiles(_backupDirectory).Length);
     }
 
+    [Fact]
+    public async Task PruneAsync_LiveDatabaseInBackupDirectory_OldestAndRetentionOne_SurvivesWithSidecars()
+    {
+        // The live database lives in the backup directory and is older than every backup.
+        var livePath = Path.Combine(_backupDirectory, "live.db");
+        File.WriteAllText(livePath, "live");
+        File.SetCreationTimeUtc(livePath, BaseTimeUtc.AddMinutes(-1));
+        File.WriteAllText(livePath + "-wal", "wal");
+        File.WriteAllText(livePath + "-shm", "shm");
+        File.WriteAllText(livePath + "-journal", "journal");
+
+        var service = new SqliteBackupService(new SqliteOptions
+        {
+            DatabasePath = livePath,
+            BackupDirectory = _backupDirectory,
+            BackupRetentionCount = 1,
+            Pooling = false,
+        });
+
+        var deleted = await service.PruneAsync();
+
+        Assert.Equal(4, deleted);
+        Assert.True(File.Exists(livePath));
+        Assert.True(File.Exists(livePath + "-wal"));
+        Assert.True(File.Exists(livePath + "-shm"));
+        Assert.True(File.Exists(livePath + "-journal"));
+        Assert.Equal("live", File.ReadAllText(livePath));
+        Assert.True(File.Exists(Path.Combine(_backupDirectory, "backup-4.db")));
+    }
+
     private SqliteBackupService CreateService(string? backupDirectory, int retentionCount)
         => new(new SqliteOptions
         {
