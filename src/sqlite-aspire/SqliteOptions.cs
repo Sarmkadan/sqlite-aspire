@@ -99,12 +99,26 @@ public sealed class SqliteOptions
         {
             DataSource = DatabasePath,
             Pooling = Pooling,
-            DefaultTimeout = (int)BusyTimeout.TotalSeconds,
+            DefaultTimeout = ToWholeSeconds(BusyTimeout),
             Mode = DatabasePath == ":memory:" ? SqliteOpenMode.Memory : SqliteOpenMode.ReadWriteCreate,
             Cache = SqliteCacheMode.Default,
         };
 
         return builder.ToString();
+    }
+
+    /// <summary>
+    /// Converts a busy timeout to the whole seconds used by the connection string. Fractional seconds round up so a
+    /// positive timeout never becomes 0, which Microsoft.Data.Sqlite treats as no timeout.
+    /// </summary>
+    private static int ToWholeSeconds(TimeSpan timeout)
+    {
+        if (timeout <= TimeSpan.Zero)
+        {
+            return 0;
+        }
+
+        return (int)Math.Min(Math.Ceiling(timeout.TotalSeconds), int.MaxValue);
     }
 }
 

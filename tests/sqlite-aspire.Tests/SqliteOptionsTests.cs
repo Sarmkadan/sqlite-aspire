@@ -37,6 +37,25 @@ public class SqliteOptionsTests
         Assert.Equal(30, builder.DefaultTimeout);
     }
 
+    public static TheoryData<TimeSpan, int> BusyTimeoutToDefaultTimeout => new()
+    {
+        { TimeSpan.FromMilliseconds(500), 1 },
+        { TimeSpan.FromSeconds(1.9), 2 },
+        { TimeSpan.Zero, 0 },
+        { TimeSpan.MaxValue, int.MaxValue },
+    };
+
+    [Theory]
+    [MemberData(nameof(BusyTimeoutToDefaultTimeout))]
+    public void ToConnectionString_BusyTimeout_RoundsUpToWholeSeconds(TimeSpan busyTimeout, int expectedSeconds)
+    {
+        var options = new SqliteOptions { BusyTimeout = busyTimeout };
+
+        var builder = new SqliteConnectionStringBuilder(options.ToConnectionString());
+
+        Assert.Equal(expectedSeconds, builder.DefaultTimeout);
+    }
+
     [Fact]
     public void ToConnectionString_InMemoryPath_SetsMemoryMode()
     {
