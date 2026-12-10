@@ -25,6 +25,17 @@ public sealed class SqliteResourceBuilderExtensionsTests : IDisposable
     }
 
     [Fact]
+    public void AddSqlite_InMemoryPath_DisablesWalAndBuildsConnectionString()
+    {
+        var builder = DistributedApplication.CreateBuilder();
+
+        var sqlite = builder.AddSqlite("cache", ":memory:");
+
+        Assert.False(sqlite.Resource.Options.WalMode);
+        Assert.Contains("Mode=Memory", sqlite.Resource.Options.ToConnectionString());
+    }
+
+    [Fact]
     public void AddSqlite_DefaultPath_RegistersResourceNamedAfterDatabase()
     {
         var builder = DistributedApplication.CreateBuilder();

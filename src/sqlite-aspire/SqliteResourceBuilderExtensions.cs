@@ -39,7 +39,8 @@ public static class SqliteResourceBuilderExtensions
             }
         }
 
-        var options = new SqliteOptions { DatabasePath = path };
+        // WAL cannot be used on an in-memory database, so it is turned off for ":memory:" (otherwise validation fails).
+        var options = new SqliteOptions { DatabasePath = path, WalMode = path != ":memory:" };
         var resource = new SqliteResource(name, options);
 
         return builder.AddResource(resource);

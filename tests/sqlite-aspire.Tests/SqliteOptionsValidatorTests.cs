@@ -22,6 +22,10 @@ public class SqliteOptionsValidatorTests
             nameof(SqliteOptions.WalMode),
             new SqliteOptions { DatabasePath = ":memory:", WalMode = true }
         },
+        {
+            nameof(SqliteOptions.Synchronous),
+            new SqliteOptions { Synchronous = (SqliteSynchronous)99 }
+        },
     };
 
     [Fact]

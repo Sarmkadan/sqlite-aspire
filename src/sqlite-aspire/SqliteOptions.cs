@@ -63,27 +63,84 @@ public sealed class SqliteOptions
     /// Checks that the options describe a usable configuration. Backup settings are only checked when
     /// <see cref="BackupDirectory"/> is set.
     /// </summary>
-    /// <exception cref="ArgumentException"><see cref="DatabasePath"/> is <see langword="null"/>, empty or white space.</exception>
+    /// <exception cref="ArgumentException"><see cref="DatabasePath"/> is <see langword="null"/>, empty or white space; or <see cref="WalMode"/> is <see langword="true"/> for <c>":memory:"</c>.</exception>
     /// <exception cref="ArgumentOutOfRangeException">
     /// <see cref="BusyTimeout"/> is negative; or <see cref="BackupDirectory"/> is set and <see cref="BackupInterval"/> is
     /// zero or negative, or <see cref="BackupRetentionCount"/> is less than 1; or <see cref="Synchronous"/> is not a defined value.
     /// </exception>
     public void Validate()
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(DatabasePath, nameof(DatabasePath));
-        ArgumentOutOfRangeException.ThrowIfLessThan(BusyTimeout, TimeSpan.Zero, nameof(BusyTimeout));
+        var violation = CollectViolations().FirstOrDefault();
+        if (violation is null)
+        {
+            return;
+        }
+
+        throw violation.OutOfRange
+            ? new ArgumentOutOfRangeException(violation.ParamName, violation.Message)
+            : new ArgumentException(violation.Message, violation.ParamName);
+    }
+
+    /// <summary>
+    /// Lists every rule the options break, using the same checks as <see cref="Validate"/>.
+    /// </summary>
+    /// <returns>Human-readable messages in check order, or an empty list when the options are valid. The first message is the one <see cref="Validate"/> throws.</returns>
+    internal IReadOnlyList<string> GetValidationErrors() =>
+        CollectViolations().Select(violation => violation.Message).ToList();
+
+    private List<Violation> CollectViolations()
+    {
+        var violations = new List<Violation>();
+
+        if (string.IsNullOrWhiteSpace(DatabasePath))
+        {
+            violations.Add(new Violation(nameof(DatabasePath), $"{nameof(DatabasePath)} must not be empty.", OutOfRange: false));
+        }
+
+        if (BusyTimeout < TimeSpan.Zero)
+        {
+            violations.Add(new Violation(nameof(BusyTimeout), $"{nameof(BusyTimeout)} must not be negative.", OutOfRange: true));
+        }
 
         if (BackupDirectory is not null)
         {
-            ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(BackupInterval, TimeSpan.Zero, nameof(BackupInterval));
-            ArgumentOutOfRangeException.ThrowIfLessThan(BackupRetentionCount, 1, nameof(BackupRetentionCount));
+            if (BackupInterval <= TimeSpan.Zero)
+            {
+                violations.Add(new Violation(
+                    nameof(BackupInterval),
+                    $"{nameof(BackupInterval)} must be greater than zero when {nameof(BackupDirectory)} is set.",
+                    OutOfRange: true));
+            }
+
+            if (BackupRetentionCount < 1)
+            {
+                violations.Add(new Violation(
+                    nameof(BackupRetentionCount),
+                    $"{nameof(BackupRetentionCount)} must be at least 1 when {nameof(BackupDirectory)} is set.",
+                    OutOfRange: true));
+            }
         }
 
         if (!Enum.IsDefined(Synchronous))
         {
-            throw new ArgumentOutOfRangeException(nameof(Synchronous), Synchronous, "Value is not a defined SqliteSynchronous member.");
+            violations.Add(new Violation(
+                nameof(Synchronous),
+                $"{nameof(Synchronous)} must be a defined {nameof(SqliteSynchronous)} value; got {(int)Synchronous}.",
+                OutOfRange: true));
         }
+
+        if (WalMode && DatabasePath == ":memory:")
+        {
+            violations.Add(new Violation(
+                nameof(WalMode),
+                $"{nameof(WalMode)} is not supported for an in-memory database; set {nameof(WalMode)} to false.",
+                OutOfRange: false));
+        }
+
+        return violations;
     }
+
+    private sealed record Violation(string ParamName, string Message, bool OutOfRange);
 
     /// <summary>
     /// Builds a Microsoft.Data.Sqlite connection string from the current options.

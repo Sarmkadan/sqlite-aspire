@@ -59,7 +59,7 @@ public sealed class SqlitePragmaInitializerTests : IDisposable
     public void Apply_InMemoryDatabaseWithWalMode_DoesNotThrow()
     {
         var options = CreateOptions(":memory:", walMode: true);
-        using var connection = new SqliteConnection(options.ToConnectionString());
+        using var connection = new SqliteConnection(CreateOptions(":memory:", walMode: false).ToConnectionString());
 
         var exception = Record.Exception(() => SqlitePragmaInitializer.Apply(connection, options));
 
