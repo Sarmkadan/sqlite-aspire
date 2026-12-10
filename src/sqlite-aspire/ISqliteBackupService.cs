@@ -1,3 +1,4 @@
+using System.Globalization;
 using Microsoft.Data.Sqlite;
 
 namespace SqliteAspire;
@@ -43,7 +44,7 @@ public interface ISqliteBackupService
 
 /// <summary>Metadata about a single backup file.</summary>
 /// <param name="Path">Absolute path of the backup file.</param>
-/// <param name="CreatedAtUtc">Creation time in UTC.</param>
+/// <param name="CreatedAtUtc">Backup time in UTC. Listed backups use the timestamp in a <c>{db}-yyyyMMdd-HHmmss.db</c> name when it matches, otherwise the file's last write time.</param>
 /// <param name="SizeBytes">File size in bytes.</param>
 public sealed record SqliteBackupInfo(string Path, DateTimeOffset CreatedAtUtc, long SizeBytes);
 
@@ -193,12 +194,40 @@ public sealed class SqliteBackupService : ISqliteBackupService
                 }
 
                 var fullPath = Path.GetFullPath(file);
-                backups.Add(new SqliteBackupInfo(fullPath, File.GetCreationTimeUtc(fullPath), new FileInfo(fullPath).Length));
+                var backupTime = TryParseBackupTimestamp(fullPath) ?? File.GetLastWriteTimeUtc(fullPath);
+                backups.Add(new SqliteBackupInfo(fullPath, backupTime, new FileInfo(fullPath).Length));
             }
 
-            backups.Sort((left, right) => right.CreatedAtUtc.CompareTo(left.CreatedAtUtc));
+            // Newest first; the path breaks ties so the order is stable across calls.
+            backups.Sort((left, right) =>
+            {
+                var byTime = right.CreatedAtUtc.CompareTo(left.CreatedAtUtc);
+                return byTime != 0 ? byTime : string.CompareOrdinal(left.Path, right.Path);
+            });
             return backups;
         }, cancellationToken);
+
+    /// <summary>
+    /// Reads the UTC timestamp from the end of a <c>{db}-yyyyMMdd-HHmmss.db</c> file name.
+    /// </summary>
+    /// <returns>The parsed timestamp, or <see langword="null"/> when the name does not match the pattern.</returns>
+    private static DateTimeOffset? TryParseBackupTimestamp(string path)
+    {
+        var stem = Path.GetFileNameWithoutExtension(path);
+        if (stem.Length < 16 || stem[^16] != '-')
+        {
+            return null;
+        }
+
+        return DateTimeOffset.TryParseExact(
+            stem[^15..],
+            "yyyyMMdd-HHmmss",
+            CultureInfo.InvariantCulture,
+            DateTimeStyles.AssumeUniversal,
+            out var timestamp)
+            ? timestamp
+            : null;
+    }
 
     /// <inheritdoc />
     public async Task<int> PruneAsync(CancellationToken cancellationToken = default)

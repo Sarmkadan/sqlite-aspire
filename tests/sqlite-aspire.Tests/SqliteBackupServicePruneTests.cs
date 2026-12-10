@@ -17,7 +17,7 @@ public sealed class SqliteBackupServicePruneTests : IDisposable
         {
             var path = Path.Combine(_backupDirectory, $"backup-{i}.db");
             File.WriteAllText(path, "dummy");
-            File.SetCreationTimeUtc(path, BaseTimeUtc.AddMinutes(i));
+            File.SetLastWriteTimeUtc(path, BaseTimeUtc.AddMinutes(i));
         }
     }
 
@@ -40,6 +40,62 @@ public sealed class SqliteBackupServicePruneTests : IDisposable
             ["backup-4.db", "backup-3.db", "backup-2.db", "backup-1.db", "backup-0.db"],
             backups.Select(b => Path.GetFileName(b.Path)));
         Assert.Equal(backups.OrderByDescending(b => b.CreatedAtUtc), backups);
+    }
+
+    [Fact]
+    public async Task ListBackupsAsync_NameTimestampsDisagreeWithFileTimes_OrderedByName()
+    {
+        var directory = Path.Combine(_root, "named");
+        Directory.CreateDirectory(directory);
+
+        // File times run opposite to the names, so only the name can give the right order.
+        CreateBackupFile(directory, "orders-20260101-000000.db", creationTimeUtc: BaseTimeUtc.AddDays(2), lastWriteTimeUtc: BaseTimeUtc.AddDays(2));
+        CreateBackupFile(directory, "orders-20260103-000000.db", creationTimeUtc: BaseTimeUtc, lastWriteTimeUtc: BaseTimeUtc);
+        CreateBackupFile(directory, "orders-20260102-000000.db", creationTimeUtc: BaseTimeUtc.AddDays(1), lastWriteTimeUtc: BaseTimeUtc.AddDays(1));
+        var service = CreateService(directory, retentionCount: 24);
+
+        var backups = await service.ListBackupsAsync();
+
+        Assert.Equal(
+            ["orders-20260103-000000.db", "orders-20260102-000000.db", "orders-20260101-000000.db"],
+            backups.Select(b => Path.GetFileName(b.Path)));
+        Assert.Equal(new DateTimeOffset(2026, 1, 3, 0, 0, 0, TimeSpan.Zero), backups[0].CreatedAtUtc);
+    }
+
+    [Fact]
+    public async Task ListBackupsAsync_NonMatchingNames_FallBackToLastWriteTime()
+    {
+        var directory = Path.Combine(_root, "fallback");
+        Directory.CreateDirectory(directory);
+
+        // The name-matched file's last write is ignored; the others' creation times are ignored.
+        CreateBackupFile(directory, "orders-20260101-000000.db", creationTimeUtc: BaseTimeUtc.AddYears(-1), lastWriteTimeUtc: BaseTimeUtc.AddMonths(3));
+        CreateBackupFile(directory, "copy.db", creationTimeUtc: BaseTimeUtc.AddYears(-1), lastWriteTimeUtc: BaseTimeUtc.AddMonths(1));
+        CreateBackupFile(directory, "archive.bak", creationTimeUtc: BaseTimeUtc.AddYears(1), lastWriteTimeUtc: BaseTimeUtc.AddMonths(-1));
+        var service = CreateService(directory, retentionCount: 24);
+
+        var backups = await service.ListBackupsAsync();
+
+        Assert.Equal(
+            ["copy.db", "orders-20260101-000000.db", "archive.bak"],
+            backups.Select(b => Path.GetFileName(b.Path)));
+        Assert.Equal(
+            [BaseTimeUtc.AddMonths(1), new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc), BaseTimeUtc.AddMonths(-1)],
+            backups.Select(b => b.CreatedAtUtc.UtcDateTime));
+    }
+
+    [Fact]
+    public async Task ListBackupsAsync_EqualTimestamps_OrderedByPath()
+    {
+        var directory = Path.Combine(_root, "ties");
+        Directory.CreateDirectory(directory);
+        CreateBackupFile(directory, "b.db", creationTimeUtc: BaseTimeUtc, lastWriteTimeUtc: BaseTimeUtc);
+        CreateBackupFile(directory, "a.db", creationTimeUtc: BaseTimeUtc, lastWriteTimeUtc: BaseTimeUtc);
+        var service = CreateService(directory, retentionCount: 24);
+
+        var backups = await service.ListBackupsAsync();
+
+        Assert.Equal(["a.db", "b.db"], backups.Select(b => Path.GetFileName(b.Path)));
     }
 
     [Fact]
@@ -108,7 +164,7 @@ public sealed class SqliteBackupServicePruneTests : IDisposable
         // The live database lives in the backup directory and is older than every backup.
         var livePath = Path.Combine(_backupDirectory, "live.db");
         File.WriteAllText(livePath, "live");
-        File.SetCreationTimeUtc(livePath, BaseTimeUtc.AddMinutes(-1));
+        File.SetLastWriteTimeUtc(livePath, BaseTimeUtc.AddMinutes(-1));
         File.WriteAllText(livePath + "-wal", "wal");
         File.WriteAllText(livePath + "-shm", "shm");
         File.WriteAllText(livePath + "-journal", "journal");
@@ -130,6 +186,14 @@ public sealed class SqliteBackupServicePruneTests : IDisposable
         Assert.True(File.Exists(livePath + "-journal"));
         Assert.Equal("live", File.ReadAllText(livePath));
         Assert.True(File.Exists(Path.Combine(_backupDirectory, "backup-4.db")));
+    }
+
+    private static void CreateBackupFile(string directory, string name, DateTime creationTimeUtc, DateTime lastWriteTimeUtc)
+    {
+        var path = Path.Combine(directory, name);
+        File.WriteAllText(path, "dummy");
+        File.SetCreationTimeUtc(path, creationTimeUtc);
+        File.SetLastWriteTimeUtc(path, lastWriteTimeUtc);
     }
 
     private SqliteBackupService CreateService(string? backupDirectory, int retentionCount)

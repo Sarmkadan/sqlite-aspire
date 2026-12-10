@@ -172,7 +172,7 @@ The response is the serialized `SqliteBackupInfo`, for example `{ "path": "/var/
 
 File names follow `{db}-{yyyyMMdd-HHmmss}.db`, where `{db}` is the file name of `DatabasePath` without its extension and the timestamp is UTC. For `data/orders.db` the file is `orders-20261024-093000.db`.
 
-Retention is count-based. `BackupRetentionCount` (default `24`) keeps the newest files by creation time, which is one day at the default hourly interval. Manual backups in the same directory count toward the limit. Pruning considers every `.db` and `.bak` file in `BackupDirectory`, whatever its name, so give each database its own backup directory. Otherwise one database's pruning can delete another database's backups.
+Retention is count-based. `BackupRetentionCount` (default `24`) keeps the newest files by the timestamp in their name (`{db}-yyyyMMdd-HHmmss.db`), falling back to the file's last write time for names that do not match. This is one day at the default hourly interval. Manual backups in the same directory count toward the limit. Pruning considers every `.db` and `.bak` file in `BackupDirectory`, whatever its name, so give each database its own backup directory. Otherwise one database's pruning can delete another database's backups.
 
 ### Why the backup API and not `File.Copy`
 
