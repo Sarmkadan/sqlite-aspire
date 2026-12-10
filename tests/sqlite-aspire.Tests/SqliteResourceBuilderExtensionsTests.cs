@@ -1,5 +1,8 @@
 using Aspire.Hosting;
 using Aspire.Hosting.ApplicationModel;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Diagnostics.HealthChecks;
+using Microsoft.Extensions.Options;
 
 namespace SqliteAspire.Tests;
 
@@ -109,5 +112,43 @@ public sealed class SqliteResourceBuilderExtensionsTests : IDisposable
 
         Assert.NotNull(connectionString);
         Assert.Contains("Data Source=", connectionString);
+    }
+
+    [Fact]
+    public void WithHealthCheck_CalledTwice_RegistersCheckOnce()
+    {
+        var builder = DistributedApplication.CreateBuilder();
+        var sqlite = builder.AddSqlite("orders");
+
+        sqlite.WithHealthCheck();
+        sqlite.WithHealthCheck();
+
+        Assert.Single(sqlite.Resource.Annotations.OfType<HealthCheckAnnotation>(), a => a.Key == "sqlite-orders");
+        Assert.Single(GetHealthCheckOptions(builder).Registrations, r => r.Name == "sqlite-orders");
+    }
+
+    [Fact]
+    public void WithHealthCheck_DisabledThenEnabled_DoesNotDuplicateRegistration()
+    {
+        var builder = DistributedApplication.CreateBuilder();
+        var sqlite = builder.AddSqlite("orders");
+
+        sqlite.WithHealthCheck();
+        sqlite.WithHealthCheck(false);
+
+        Assert.False(sqlite.Resource.Options.HealthCheck);
+        Assert.Empty(sqlite.Resource.Annotations.OfType<HealthCheckAnnotation>());
+
+        sqlite.WithHealthCheck();
+
+        Assert.True(sqlite.Resource.Options.HealthCheck);
+        Assert.Single(sqlite.Resource.Annotations.OfType<HealthCheckAnnotation>(), a => a.Key == "sqlite-orders");
+        Assert.Single(GetHealthCheckOptions(builder).Registrations, r => r.Name == "sqlite-orders");
+    }
+
+    private static HealthCheckServiceOptions GetHealthCheckOptions(IDistributedApplicationBuilder builder)
+    {
+        using var provider = builder.Services.BuildServiceProvider();
+        return provider.GetRequiredService<IOptions<HealthCheckServiceOptions>>().Value;
     }
 }

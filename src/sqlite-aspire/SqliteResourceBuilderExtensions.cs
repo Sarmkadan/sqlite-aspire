@@ -132,7 +132,10 @@ public static class SqliteResourceBuilderExtensions
         return builder;
     }
 
-    /// <summary>Registers a health check that opens a connection and runs <c>PRAGMA quick_check</c>.</summary>
+    /// <summary>
+    /// Registers a health check that opens a connection and runs <c>PRAGMA quick_check</c>.
+    /// Calling it more than once for the same resource does not register the check again.
+    /// </summary>
     /// <param name="builder">The resource builder.</param>
     /// <param name="enabled">Whether the health check is registered. Default: <see langword="true"/>.</param>
     /// <returns>The same resource builder, for chaining.</returns>
@@ -143,19 +146,43 @@ public static class SqliteResourceBuilderExtensions
     {
         ArgumentNullException.ThrowIfNull(builder);
 
-        builder.Resource.Options.HealthCheck = enabled;
+        var resource = builder.Resource;
+        resource.Options.HealthCheck = enabled;
 
-        if (enabled)
+        var checkName = $"sqlite-{resource.Name}";
+
+        if (!enabled)
         {
-            var checkName = $"sqlite-{builder.Resource.Name}";
+            // The DI registration cannot be removed once added, so it stays. SqliteHealthCheck reads
+            // Options.HealthCheck and returns Healthy without touching the file while it is false.
+            foreach (var annotation in resource.Annotations.OfType<HealthCheckAnnotation>().Where(a => a.Key == checkName).ToList())
+            {
+                resource.Annotations.Remove(annotation);
+            }
 
+            return builder;
+        }
+
+        if (!resource.Annotations.OfType<SqliteHealthCheckRegisteredAnnotation>().Any())
+        {
             builder.ApplicationBuilder.Services
                 .AddHealthChecks()
-                .AddCheck(checkName, new SqliteHealthCheck(builder.Resource.Options));
+                .AddCheck(checkName, new SqliteHealthCheck(resource.Options));
 
+            resource.Annotations.Add(new SqliteHealthCheckRegisteredAnnotation());
+        }
+
+        if (!resource.Annotations.OfType<HealthCheckAnnotation>().Any(a => a.Key == checkName))
+        {
             builder.WithHealthCheck(checkName);
         }
 
         return builder;
     }
+
+    /// <summary>
+    /// Marks a resource whose health check has already been added to DI, so the registration is not repeated
+    /// when <see cref="WithHealthCheck"/> is called again after being disabled.
+    /// </summary>
+    private sealed class SqliteHealthCheckRegisteredAnnotation : IResourceAnnotation;
 }

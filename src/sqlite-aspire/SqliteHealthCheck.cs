@@ -29,6 +29,12 @@ public sealed class SqliteHealthCheck : IHealthCheck
     /// <inheritdoc />
     public async Task<HealthCheckResult> CheckHealthAsync(HealthCheckContext context, CancellationToken cancellationToken = default)
     {
+        // Set to false by WithHealthCheck(false) after the check was registered; the file is not touched then.
+        if (!_options.HealthCheck)
+        {
+            return HealthCheckResult.Healthy("Health check is disabled");
+        }
+
         var data = new Dictionary<string, object> { ["path"] = _options.DatabasePath };
         var issues = new List<string>();
 
