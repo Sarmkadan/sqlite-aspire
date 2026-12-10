@@ -181,7 +181,7 @@ public sealed class SqliteBackupService : ISqliteBackupService
         }
 
         // Release pooled handles to the live file before overwriting its pages.
-        SqliteConnection.ClearAllPools();
+        ClearLivePool();
 
         using (var source = new SqliteConnection(new SqliteConnectionStringBuilder
         {
@@ -202,7 +202,17 @@ public sealed class SqliteBackupService : ISqliteBackupService
         }
 
         // Closing the destination returned it to the pool; drop it so no handle to the live file remains.
-        SqliteConnection.ClearAllPools();
+        ClearLivePool();
+    }
+
+    /// <summary>
+    /// Clears the connection pool of the live database only. Pools are keyed by connection string, so pooled
+    /// connections to other SQLite files in the process are left alone.
+    /// </summary>
+    private void ClearLivePool()
+    {
+        using var connection = new SqliteConnection(_options.ToConnectionString());
+        SqliteConnection.ClearPool(connection);
     }
 
     /// <inheritdoc />

@@ -95,6 +95,63 @@ public sealed class SqliteBackupServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task RestoreAsync_WithPooling_RestoresRowCount()
+    {
+        var pooledOptions = new SqliteOptions { DatabasePath = _livePath, BackupDirectory = _backupDirectory, Pooling = true };
+        var service = new SqliteBackupService(pooledOptions);
+        var backup = Path.Combine(_backupDirectory, "pooled-before.db");
+        await service.BackupAsync(backup);
+
+        using (var connection = new SqliteConnection(pooledOptions.ToConnectionString()))
+        {
+            connection.Open();
+            Execute(connection, "INSERT INTO t(v) VALUES ('d'), ('e')");
+        }
+        Assert.Equal(5, CountRows(_livePath));
+
+        await service.RestoreAsync(backup);
+
+        Assert.Equal(3, CountRows(_livePath));
+    }
+
+    [Fact]
+    public async Task RestoreAsync_WithUnrelatedPooledDatabase_SucceedsAndKeepsOtherDatabaseUsable()
+    {
+        var pooledOptions = new SqliteOptions { DatabasePath = _livePath, BackupDirectory = _backupDirectory, Pooling = true };
+        var service = new SqliteBackupService(pooledOptions);
+        var backup = Path.Combine(_backupDirectory, "unrelated-before.db");
+        await service.BackupAsync(backup);
+
+        var unrelatedConnectionString = new SqliteOptions
+        {
+            DatabasePath = Path.Combine(_root, "unrelated.db"),
+            Pooling = true,
+        }.ToConnectionString();
+        using (var unrelated = new SqliteConnection(unrelatedConnectionString))
+        {
+            unrelated.Open();
+            Execute(unrelated, "CREATE TABLE u(id INTEGER PRIMARY KEY)");
+            Execute(unrelated, "INSERT INTO u(id) VALUES (1)");
+        }
+
+        using (var connection = new SqliteConnection(pooledOptions.ToConnectionString()))
+        {
+            connection.Open();
+            Execute(connection, "INSERT INTO t(v) VALUES ('d'), ('e')");
+        }
+        Assert.Equal(5, CountRows(_livePath));
+
+        await service.RestoreAsync(backup);
+
+        Assert.Equal(3, CountRows(_livePath));
+        using var reopened = new SqliteConnection(unrelatedConnectionString);
+        reopened.Open();
+        using var command = reopened.CreateCommand();
+        command.CommandText = "SELECT COUNT(*) FROM u";
+        Assert.Equal(1L, command.ExecuteScalar());
+    }
+
+    [Fact]
     public async Task RestoreAsync_MissingSource_ThrowsFileNotFoundException()
     {
         var missing = Path.Combine(_backupDirectory, "does-not-exist.db");
