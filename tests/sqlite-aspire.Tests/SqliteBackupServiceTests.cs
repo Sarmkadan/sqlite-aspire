@@ -180,6 +180,146 @@ public sealed class SqliteBackupServiceTests : IDisposable
         Assert.Equal(3, CountRows(destination));
     }
 
+    [Fact]
+    public void BackupAsync_PathIsLiveDatabase_ThrowsArgumentExceptionSynchronously()
+    {
+        Assert.Throws<ArgumentException>(() => { _ = _service.BackupAsync(_livePath); });
+    }
+
+    [Fact]
+    public void RestoreAsync_PathIsLiveDatabase_ThrowsArgumentExceptionSynchronously()
+    {
+        Assert.Throws<ArgumentException>(() => { _ = _service.RestoreAsync(_livePath); });
+    }
+
+    [Fact]
+    public void BackupAsync_RelativePathResolvingToLiveDatabase_ThrowsArgumentExceptionSynchronously()
+    {
+        var relative = Path.GetRelativePath(Directory.GetCurrentDirectory(), _livePath);
+        Assert.Equal(_livePath, Path.GetFullPath(relative));
+
+        Assert.Throws<ArgumentException>(() => { _ = _service.BackupAsync(relative); });
+    }
+
+    [Fact]
+    public void RestoreAsync_RelativePathResolvingToLiveDatabase_ThrowsArgumentExceptionSynchronously()
+    {
+        var relative = Path.GetRelativePath(Directory.GetCurrentDirectory(), _livePath);
+        Assert.Equal(_livePath, Path.GetFullPath(relative));
+
+        Assert.Throws<ArgumentException>(() => { _ = _service.RestoreAsync(relative); });
+    }
+
+    [Fact]
+    public void BackupAsync_NullPath_ThrowsArgumentNullExceptionSynchronously()
+    {
+        Assert.Throws<ArgumentNullException>(() => { _ = _service.BackupAsync(null!); });
+    }
+
+    [Fact]
+    public void RestoreAsync_NullPath_ThrowsArgumentNullExceptionSynchronously()
+    {
+        Assert.Throws<ArgumentNullException>(() => { _ = _service.RestoreAsync(null!); });
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("   ")]
+    public void BackupAsync_EmptyOrWhiteSpacePath_ThrowsArgumentExceptionSynchronously(string path)
+    {
+        var exception = Assert.Throws<ArgumentException>(() => { _ = _service.BackupAsync(path); });
+
+        Assert.Equal("destinationPath", exception.ParamName);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("   ")]
+    public void RestoreAsync_EmptyOrWhiteSpacePath_ThrowsArgumentExceptionSynchronously(string path)
+    {
+        var exception = Assert.Throws<ArgumentException>(() => { _ = _service.RestoreAsync(path); });
+
+        Assert.Equal("sourcePath", exception.ParamName);
+    }
+
+    [Fact]
+    public async Task RestoreAsync_BackupTakenInDeleteMode_ReappliesWalModeToLiveDatabase()
+    {
+        var backup = Path.Combine(_backupDirectory, "delete-mode.db");
+        await _service.BackupAsync(backup);
+        Assert.Equal("delete", ReadJournalMode(backup));
+        Assert.Equal("delete", ReadJournalMode(_livePath));
+
+        await _service.RestoreAsync(backup);
+
+        Assert.Equal("wal", ReadJournalMode(_livePath));
+        Assert.Equal(3, CountRows(_livePath));
+    }
+
+    [Fact]
+    public async Task BackupAsync_AlreadyCancelledToken_ReturnsCanceledTaskAndCreatesNoFile()
+    {
+        var destination = Path.Combine(_backupDirectory, "pre-cancelled.db");
+        using var cts = new CancellationTokenSource();
+        cts.Cancel();
+
+        var task = _service.BackupAsync(destination, cts.Token);
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => task);
+        Assert.True(task.IsCanceled);
+        Assert.False(File.Exists(destination));
+        Assert.Empty(Directory.GetFiles(_backupDirectory));
+    }
+
+    [Fact]
+    public async Task RestoreAsync_AlreadyCancelledToken_ReturnsCanceledTaskAndLeavesLiveDatabaseUnchanged()
+    {
+        var backup = Path.Combine(_backupDirectory, "pre-cancelled-restore.db");
+        await _service.BackupAsync(backup);
+
+        using (var connection = new SqliteConnection(_options.ToConnectionString()))
+        {
+            connection.Open();
+            Execute(connection, "INSERT INTO t(v) VALUES ('d'), ('e')");
+        }
+        Assert.Equal(5, CountRows(_livePath));
+
+        using var cts = new CancellationTokenSource();
+        cts.Cancel();
+
+        var task = _service.RestoreAsync(backup, cts.Token);
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => task);
+        Assert.True(task.IsCanceled);
+        Assert.Equal(5, CountRows(_livePath));
+    }
+
+    [Fact]
+    public async Task BackupAsync_MissingNestedDirectories_CreatesThemAndWritesBackup()
+    {
+        var destination = Path.Combine(_backupDirectory, "2026", "12", "nested", "snapshot.db");
+        Assert.False(Directory.Exists(Path.GetDirectoryName(destination)));
+
+        var info = await _service.BackupAsync(destination);
+
+        Assert.True(Directory.Exists(Path.GetDirectoryName(destination)));
+        Assert.Equal(destination, info.Path);
+        Assert.Equal(3, CountRows(destination));
+    }
+
+    [Fact]
+    public async Task BackupAsync_RelativeDestination_ReturnsAbsolutePathAndExactSizeBytes()
+    {
+        var expected = Path.Combine(_backupDirectory, "sized.db");
+        var relative = Path.GetRelativePath(Directory.GetCurrentDirectory(), expected);
+
+        var info = await _service.BackupAsync(relative);
+
+        Assert.True(Path.IsPathFullyQualified(info.Path));
+        Assert.Equal(expected, info.Path);
+        Assert.Equal(new FileInfo(expected).Length, info.SizeBytes);
+    }
+
     public void Dispose()
     {
         SqliteConnection.ClearAllPools();
@@ -194,6 +334,21 @@ public sealed class SqliteBackupServiceTests : IDisposable
         using var command = connection.CreateCommand();
         command.CommandText = sql;
         command.ExecuteNonQuery();
+    }
+
+    private static string ReadJournalMode(string databasePath)
+    {
+        using var connection = new SqliteConnection(new SqliteConnectionStringBuilder
+        {
+            DataSource = databasePath,
+            Mode = SqliteOpenMode.ReadOnly,
+            Pooling = false,
+        }.ToString());
+        connection.Open();
+
+        using var command = connection.CreateCommand();
+        command.CommandText = "PRAGMA journal_mode";
+        return (string)command.ExecuteScalar()!;
     }
 
     private static int CountRows(string databasePath)
